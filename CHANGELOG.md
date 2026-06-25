@@ -5,6 +5,63 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Community integration release: merges the open community PRs and resolves the
+open feature/bug issues, each with tests. Verified against the live Skylight web
+app API (June 2026).
+
+### Fixed
+
+- **Chore completion now persists.** `update_chore` with `status: "completed"`
+  previously reported success but never took effect: the PUT sent a JSON:API
+  nested body (silently ignored by the flat endpoint), and the API's done value
+  is `"complete"`, not `"completed"`. Now sends a flat body and maps the status;
+  `get_chores` normalizes `"complete"` → `"completed"` for filtering/display.
+  (Merges [#10].)
+- **Calendar datetime timezone handling.** `create_calendar_event` and
+  `update_calendar_event` no longer treat naked ISO datetimes (e.g.
+  `"2026-05-28T19:45:00"`) as UTC — the configured frame timezone's offset is
+  appended when no designator is present. Inputs with `Z` or an explicit offset
+  are unaffected. (Merges [#7], addresses [#6].)
+
+### Added
+
+- **Source-calendar sync params on calendar event tools.**
+  `create_calendar_event` / `update_calendar_event` accept `calendarId`,
+  `calendarAccountId`, `timezone`, `rrule`, `countdownEnabled`, and `kind`.
+  Passing `calendarId` + `calendarAccountId` syncs events back to the source
+  provider (Google, iCloud) instead of Skylight-only. (Merges [#8], addresses
+  [#1]; ported from upstream EagleByte PR #23 by @avinashjoshi.)
+- **Category IDs + calendar account surfacing.** `get_family_members` now lists
+  all categories (profiles and non-profile groupings) with their IDs and
+  `linked_to_profile`; `get_calendar_events` surfaces `calendar_account_id` and
+  `category_ids` so callers can build sync-aware requests. (Merges [#4],
+  addresses [#3].)
+- **Verbose calendar confirmations.** `create_calendar_event` /
+  `update_calendar_event` echo the resolved fields (title, start, end, all-day,
+  location) instead of just the ID, mirroring the chore tools. (Merges [#7].)
+- **Full Tasks support on chore tools.** `create_chore` / `update_chore` now
+  expose `routine` (Chore vs Routine), `upForGrabs` (chore-only unassigned
+  pool), `trackHabit` (routine-only Habit tracking, sent as `track_habit`), and
+  multiple assignees via `assignees` (resolved to a `category_ids` array).
+  `get_chores` shows `Type`, `Up For Grabs`, and `Habit`. Single-assignee and
+  existing callers are unchanged. (Resolves [#9], subsumes [#5].)
+- **`reset_reward_points` tool.** Zeroes a family member's current point balance
+  in one call (applies the exact negative offset; lifetime points untouched).
+  (Resolves [#2].)
+
+[#1]: https://github.com/rjhalvorson/skylight-mcp/issues/1
+[#2]: https://github.com/rjhalvorson/skylight-mcp/issues/2
+[#3]: https://github.com/rjhalvorson/skylight-mcp/issues/3
+[#4]: https://github.com/rjhalvorson/skylight-mcp/pull/4
+[#5]: https://github.com/rjhalvorson/skylight-mcp/issues/5
+[#6]: https://github.com/rjhalvorson/skylight-mcp/issues/6
+[#7]: https://github.com/rjhalvorson/skylight-mcp/pull/7
+[#8]: https://github.com/rjhalvorson/skylight-mcp/pull/8
+[#9]: https://github.com/rjhalvorson/skylight-mcp/issues/9
+[#10]: https://github.com/rjhalvorson/skylight-mcp/pull/10
+
 ## [2.0.1] - 2026-04-19
 
 Docs + metadata only. No runtime code changes.

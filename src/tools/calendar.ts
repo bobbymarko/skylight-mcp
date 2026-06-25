@@ -8,9 +8,37 @@ import {
   updateCalendarEvent,
   deleteCalendarEvent,
 } from "../api/endpoints/calendar.js";
-import { getTodayDate, parseDate, formatDateForDisplay } from "../utils/dates.js";
+import {
+  getTodayDate,
+  parseDate,
+  formatDateForDisplay,
+  normalizeDateTime,
+} from "../utils/dates.js";
 import { formatErrorForMcp } from "../utils/errors.js";
 import { getConfig } from "../config.js";
+
+/**
+ * Render a multi-line confirmation message for a created or updated event.
+ * Echoes the resolved fields (including normalized datetimes) so callers can
+ * verify what the server actually stored without a follow-up read.
+ */
+function formatEventConfirmation(
+  verb: "Created" | "Updated",
+  event: { id: string; attributes?: Record<string, unknown> }
+): string {
+  const attrs = (event.attributes ?? {}) as Record<string, unknown>;
+  const lines = [`${verb} calendar event (ID: ${event.id})`];
+  const summary = attrs.summary as string | undefined;
+  if (summary) lines.push(`  Title: ${summary}`);
+  const startsAt = attrs.starts_at as string | undefined;
+  if (startsAt) lines.push(`  Starts: ${startsAt}`);
+  const endsAt = attrs.ends_at as string | undefined;
+  if (endsAt) lines.push(`  Ends: ${endsAt}`);
+  if (attrs.all_day === true) lines.push(`  All-day: yes`);
+  const location = attrs.location as string | undefined;
+  if (location) lines.push(`  Location: ${location}`);
+  return lines.join("\n");
+}
 
 export function registerCalendarTools(server: McpServer): void {
   // get_calendar_events tool
@@ -23,7 +51,9 @@ Use this to answer questions like:
 - "What do we have scheduled this weekend?"
 - "Are there any events on Friday?"
 
-Returns a list of events with their titles, times, and details.`,
+Returns a list of events with their titles, times, and details, including the
+calendar_account_id and category_ids needed to build sync-aware create/update
+requests.`,
     {
       date: z
         .string()
@@ -44,6 +74,7 @@ Returns a list of events with their titles, times, and details.`,
           dateMin: startDate,
           dateMax: endDate,
           timezone: config.timezone,
+          include: "categories,calendar_account",
         });
 
         if (events.length === 0) {
@@ -71,6 +102,21 @@ Returns a list of events with their titles, times, and details.`,
             for (const [key, value] of Object.entries(attrs)) {
               if (value !== null && value !== undefined) {
                 parts.push(`  ${key}: ${value}`);
+              }
+            }
+
+            // Surface relationships (calendar_account, categories) — these are needed
+            // to construct create/update requests that route events to synced calendars
+            const rels = (event as unknown as { relationships?: Record<string, { data: unknown }> })
+              .relationships;
+            if (rels) {
+              const acct = rels.calendar_account?.data as { id?: string } | null | undefined;
+              if (acct?.id) {
+                parts.push(`  calendar_account_id: ${acct.id}`);
+              }
+              const cats = rels.categories?.data as Array<{ id: string }> | undefined;
+              if (cats && cats.length > 0) {
+                parts.push(`  category_ids: [${cats.map((c) => c.id).join(", ")}]`);
               }
             }
 
@@ -114,7 +160,9 @@ Use this to answer:
 - "Which calendars are synced to Skylight?"
 - "What calendar accounts are connected?"
 
-Returns a list of connected calendar sources (Google, iCloud, etc.).`,
+Returns a list of connected calendar sources (Google, iCloud, etc.). The IDs
+returned here are the calendarAccountId / calendarId values used by
+create_calendar_event and update_calendar_event for two-way sync.`,
     {},
     async () => {
       try {
@@ -180,45 +228,114 @@ Use this when:
 
 Parameters:
 - summary (required): Event title (e.g., "Dentist Appointment")
-- startsAt (required): Start time in ISO format or natural language
-- endsAt (required): End time in ISO format or natural language
+- startsAt (required): Start time in ISO format
+- endsAt (required): End time in ISO format
 - allDay: Set to true for all-day events
 - description: Additional notes for the event
 - location: Where the event takes place
 - categoryIds: Family member IDs to associate with the event
+- calendarAccountId / calendarId: route the event to a synced source calendar
 
 Returns: The created event details.
 
-Related: Use get_family_members to get category IDs for assignments.`,
+Notes:
+- Datetime values without a timezone designator (e.g. "2026-05-28T19:45:00")
+  are interpreted in the frame's configured timezone. Pass an explicit offset
+  (e.g. "...T19:45:00-07:00") to override.
+- To sync events to a connected Google/iCloud calendar, pass both calendarId
+  and calendarAccountId. Use get_source_calendars to discover valid IDs.
+  Without these, events are stored on Skylight only and do not sync back to
+  the source calendar provider.
+
+Related: Use get_family_members to get category IDs for assignments, and
+get_source_calendars to get calendarAccountId / calendarId values.`,
     {
       summary: z.string().describe("Event title (e.g., 'Dentist Appointment')"),
-      startsAt: z.string().describe("Start time (ISO format like '2025-01-15T14:00:00')"),
-      endsAt: z.string().describe("End time (ISO format like '2025-01-15T15:00:00')"),
+      startsAt: z
+        .string()
+        .describe(
+          "Start time (ISO format like '2025-01-15T14:00:00'; without an offset, interpreted in the frame timezone)"
+        ),
+      endsAt: z
+        .string()
+        .describe(
+          "End time (ISO format like '2025-01-15T15:00:00'; without an offset, interpreted in the frame timezone)"
+        ),
       allDay: z.boolean().optional().default(false).describe("True for all-day events"),
       description: z.string().optional().describe("Additional notes for the event"),
       location: z.string().optional().describe("Event location"),
       categoryIds: z.array(z.string()).optional().describe("Family member IDs to assign"),
+      calendarId: z
+        .string()
+        .optional()
+        .describe(
+          "Source calendar ID to sync the event to (e.g., a Google Calendar ID). Use get_source_calendars to discover. Required together with calendarAccountId for two-way sync."
+        ),
+      calendarAccountId: z
+        .string()
+        .optional()
+        .describe(
+          "Skylight calendar account ID associated with the source calendar. Use get_source_calendars to discover. Required together with calendarId for two-way sync."
+        ),
+      timezone: z
+        .string()
+        .optional()
+        .describe(
+          "Event timezone (e.g., 'America/Los_Angeles'). Defaults to the frame's configured timezone."
+        ),
+      rrule: z
+        .array(z.string())
+        .nullable()
+        .optional()
+        .describe("Recurrence rules in RRULE format (e.g., ['FREQ=WEEKLY;BYDAY=MO,WE,FR'])."),
+      countdownEnabled: z
+        .boolean()
+        .optional()
+        .describe("Show a countdown for this event on the frame."),
+      kind: z
+        .string()
+        .optional()
+        .describe("Event kind (e.g., 'standard', 'birthday'). Defaults to 'standard'."),
     },
-    async ({ summary, startsAt, endsAt, allDay, description, location, categoryIds }) => {
+    async ({
+      summary,
+      startsAt,
+      endsAt,
+      allDay,
+      description,
+      location,
+      categoryIds,
+      calendarId,
+      calendarAccountId,
+      timezone,
+      rrule,
+      countdownEnabled,
+      kind,
+    }) => {
       try {
         const config = getConfig();
+        const eventTimezone = timezone ?? config.timezone;
         const event = await createCalendarEvent({
           summary,
-          starts_at: startsAt,
-          ends_at: endsAt,
+          starts_at: normalizeDateTime(startsAt, eventTimezone),
+          ends_at: normalizeDateTime(endsAt, eventTimezone),
           all_day: allDay,
           description,
           location,
           category_ids: categoryIds,
-          timezone: config.timezone,
-          kind: "standard",
+          calendar_id: calendarId,
+          calendar_account_id: calendarAccountId,
+          timezone: eventTimezone,
+          rrule,
+          countdown_enabled: countdownEnabled,
+          kind: kind ?? "standard",
         });
 
         return {
           content: [
             {
               type: "text" as const,
-              text: `Created calendar event "${summary}" (ID: ${event.id})`,
+              text: formatEventConfirmation("Created", event),
             },
           ],
         };
@@ -249,28 +366,89 @@ Parameters:
 - description: Updated notes
 - location: Updated location
 - categoryIds: Updated family member assignments
+- calendarAccountId / calendarId: move the event between synced source calendars
 
-Returns: The updated event details.`,
+Returns: The updated event details.
+
+Notes:
+- Datetime values without a timezone designator are interpreted in the frame's
+  configured timezone. Pass an explicit offset to override.
+- To move an event between source calendars, update both calendarId and
+  calendarAccountId together (use get_source_calendars to discover valid IDs).`,
     {
       eventId: z.string().describe("ID of the event to update"),
       summary: z.string().optional().describe("New event title"),
-      startsAt: z.string().optional().describe("New start time (ISO format)"),
-      endsAt: z.string().optional().describe("New end time (ISO format)"),
+      startsAt: z
+        .string()
+        .optional()
+        .describe("New start time (ISO format; without an offset, interpreted in the frame timezone)"),
+      endsAt: z
+        .string()
+        .optional()
+        .describe("New end time (ISO format; without an offset, interpreted in the frame timezone)"),
       allDay: z.boolean().optional().describe("Change to all-day event"),
       description: z.string().optional().describe("Updated notes"),
       location: z.string().optional().describe("Updated location"),
       categoryIds: z.array(z.string()).optional().describe("Updated family member assignments"),
+      calendarId: z
+        .string()
+        .optional()
+        .describe(
+          "Source calendar ID to associate the event with (from get_source_calendars). Pair with calendarAccountId."
+        ),
+      calendarAccountId: z
+        .string()
+        .optional()
+        .describe(
+          "Skylight calendar account ID associated with the source calendar (from get_source_calendars). Pair with calendarId."
+        ),
+      timezone: z.string().optional().describe("Updated event timezone (e.g., 'America/Los_Angeles')."),
+      rrule: z
+        .array(z.string())
+        .nullable()
+        .optional()
+        .describe("Updated recurrence rules in RRULE format (or null to clear)."),
+      countdownEnabled: z
+        .boolean()
+        .optional()
+        .describe("Toggle the countdown display for this event."),
+      kind: z.string().optional().describe("Updated event kind (e.g., 'standard', 'birthday')."),
     },
-    async ({ eventId, summary, startsAt, endsAt, allDay, description, location, categoryIds }) => {
+    async ({
+      eventId,
+      summary,
+      startsAt,
+      endsAt,
+      allDay,
+      description,
+      location,
+      categoryIds,
+      calendarId,
+      calendarAccountId,
+      timezone,
+      rrule,
+      countdownEnabled,
+      kind,
+    }) => {
       try {
+        const config = getConfig();
+        // When the caller overrides the timezone, naive datetimes resolve against
+        // that; otherwise the frame timezone.
+        const eventTimezone = timezone ?? config.timezone;
         const updates: Record<string, unknown> = {};
         if (summary !== undefined) updates.summary = summary;
-        if (startsAt !== undefined) updates.starts_at = startsAt;
-        if (endsAt !== undefined) updates.ends_at = endsAt;
+        if (startsAt !== undefined) updates.starts_at = normalizeDateTime(startsAt, eventTimezone);
+        if (endsAt !== undefined) updates.ends_at = normalizeDateTime(endsAt, eventTimezone);
         if (allDay !== undefined) updates.all_day = allDay;
         if (description !== undefined) updates.description = description;
         if (location !== undefined) updates.location = location;
         if (categoryIds !== undefined) updates.category_ids = categoryIds;
+        if (calendarId !== undefined) updates.calendar_id = calendarId;
+        if (calendarAccountId !== undefined) updates.calendar_account_id = calendarAccountId;
+        if (timezone !== undefined) updates.timezone = timezone;
+        if (rrule !== undefined) updates.rrule = rrule;
+        if (countdownEnabled !== undefined) updates.countdown_enabled = countdownEnabled;
+        if (kind !== undefined) updates.kind = kind;
 
         const event = await updateCalendarEvent(eventId, updates);
 
@@ -278,7 +456,7 @@ Returns: The updated event details.`,
           content: [
             {
               type: "text" as const,
-              text: `Updated calendar event (ID: ${event.id})`,
+              text: formatEventConfirmation("Updated", event),
             },
           ],
         };

@@ -58,9 +58,14 @@ Returns chores with their assignees, due dates, and completion status.`,
 
         let chores = result.chores;
 
+        // The API returns "complete" for done chores, but this tool's enum
+        // (and callers) use "completed". Normalize so filtering and display match.
+        const normStatus = (s: string | undefined) =>
+          s === "complete" ? "completed" : s;
+
         // Filter by status
         if (status !== "all") {
-          chores = chores.filter((chore) => chore.attributes.status === status);
+          chores = chores.filter((chore) => normStatus(chore.attributes.status) === status);
         }
 
         // Build category lookup for assignee names
@@ -98,12 +103,20 @@ Returns chores with their assignees, due dates, and completion status.`,
             const parts = [
               `- ${attrs.summary}`,
               `  ID: ${chore.id}`,
+              `  Type: ${attrs.routine ? "Routine" : "Chore"}`,
               `  Date: ${formatDateForDisplay(attrs.start)}${attrs.start_time ? ` at ${attrs.start_time}` : ""}`,
-              `  Status: ${attrs.status}`,
+              `  Status: ${normStatus(attrs.status)}`,
             ];
 
             if (assigneeName) {
               parts.push(`  Assigned to: ${assigneeName}`);
+            } else if (attrs.up_for_grabs) {
+              parts.push(`  Assigned to: Up For Grabs`);
+            }
+
+            // Habit tracking is read back as a populated habit_tracker relationship.
+            if (chore.relationships?.habit_tracker?.data) {
+              parts.push(`  Habit: Yes`);
             }
 
             if (attrs.recurring) {
@@ -143,12 +156,19 @@ Returns chores with their assignees, due dates, and completion status.`,
   // create_chore tool
   server.tool(
     "create_chore",
-    `Add a new chore to Skylight.
+    `Add a new chore or routine to Skylight.
 
 Use this when the user wants to:
 - Add a new task like "empty the dishwasher"
-- Assign chores to family members
+- Assign a task to one OR several family members (use assignees for multiple)
+- Create an unassigned "Up For Grabs" chore (set upForGrabs: true)
+- Create a Routine instead of a chore (set routine: true), optionally with Habit
+  tracking (set trackHabit: true)
 - Create recurring chores
+
+Skylight's model: a task is a Chore or a Routine (routine flag). "Up For Grabs"
+is chore-only; Habit tracking is routine-only. An Up-For-Grabs chore is
+unassigned; an assigned task carries one or more category_ids.
 
 The chore will appear on the Skylight display.`,
     {
@@ -163,7 +183,29 @@ The chore will appear on the Skylight display.`,
         .describe("Due time (e.g., '10:00 AM', '14:30'). Optional."),
       assignee: z
         .string()
-        .describe("Family member to assign (e.g., 'Dad', 'Mom', 'Kids'). Required by the Skylight API."),
+        .optional()
+        .describe("Single family member to assign (e.g., 'Dad'). Required unless upForGrabs is true or assignees is given."),
+      assignees: z
+        .array(z.string())
+        .optional()
+        .describe("Multiple family members to assign (e.g., ['Dad', 'Mom']). Use instead of assignee for shared tasks."),
+      upForGrabs: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe(
+          "Create the chore in the shared 'Up For Grabs' pool — unassigned and claimable by anyone. When true, leave assignee/assignees empty. Chore-only (not valid with routine)."
+        ),
+      routine: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe("Create a Routine instead of a Chore."),
+      trackHabit: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe("Enable Habit tracking on a Routine. Only valid when routine is true."),
       recurring: z
         .boolean()
         .optional()
@@ -178,44 +220,74 @@ The chore will appear on the Skylight display.`,
         .optional()
         .describe("Reward points for completing this chore"),
     },
-    async ({ summary, date, time, assignee, recurring, recurrencePattern, rewardPoints }) => {
+    async ({ summary, date, time, assignee, assignees, upForGrabs, routine, trackHabit, recurring, recurrencePattern, rewardPoints }) => {
       try {
         const config = getConfig();
         const choreDate = date ? parseDate(date, config.timezone) : getTodayDate(config.timezone);
 
-        // Resolve assignee to category ID (required by the API)
-        if (!assignee) {
-          // Fetch and list available categories so the user knows what to pass
-          const { getCategories } = await import("../api/endpoints/categories.js");
-          const categories = await getCategories();
-          const names = categories.map((c) => c.attributes.label ?? c.id).join(", ");
+        // Combine the single + multiple assignee inputs into one deduped list.
+        const assigneeNames = Array.from(
+          new Set([...(assignee ? [assignee] : []), ...(assignees ?? [])])
+        );
+
+        // Validate the mutually-exclusive / dependent flags up front.
+        if (upForGrabs && routine) {
           return {
-            content: [
-              {
-                type: "text" as const,
-                text: `The Skylight API requires a category (family member) for every chore.\nPlease provide an assignee. Available: ${names || "none found — check your frame ID"}`,
-              },
-            ],
+            content: [{ type: "text" as const, text: `"Up For Grabs" applies to chores, not routines. Set routine: false (or drop upForGrabs).` }],
+            isError: true,
+          };
+        }
+        if (trackHabit && !routine) {
+          return {
+            content: [{ type: "text" as const, text: `trackHabit (Habit tracking) only applies to routines. Set routine: true, or drop trackHabit.` }],
+            isError: true,
+          };
+        }
+        if (upForGrabs && assigneeNames.length > 0) {
+          return {
+            content: [{ type: "text" as const, text: `Provide either assignees or upForGrabs: true, not both.` }],
             isError: true,
           };
         }
 
-        const category = await findCategoryByName(assignee);
-        if (!category) {
-          const { getCategories } = await import("../api/endpoints/categories.js");
-          const categories = await getCategories();
-          const names = categories.map((c) => c.attributes.label ?? c.id).join(", ");
-          return {
-            content: [
-              {
-                type: "text" as const,
-                text: `Could not find a family member named "${assignee}".\nAvailable categories: ${names || "none found"}`,
-              },
-            ],
-            isError: true,
-          };
+        // Resolve assignee names to category IDs. A plain chore still requires at
+        // least one assignee (unless Up For Grabs); routines may be unassigned.
+        const categoryIds: string[] = [];
+        if (!upForGrabs) {
+          if (assigneeNames.length === 0 && !routine) {
+            const { getCategories } = await import("../api/endpoints/categories.js");
+            const categories = await getCategories();
+            const names = categories.map((c) => c.attributes.label ?? c.id).join(", ");
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text: `The Skylight API needs an assignee for a chore, unless it's Up For Grabs.\nProvide an assignee/assignees, or set upForGrabs: true. Available: ${names || "none found — check your frame ID"}`,
+                },
+              ],
+              isError: true,
+            };
+          }
+
+          for (const name of assigneeNames) {
+            const category = await findCategoryByName(name);
+            if (!category) {
+              const { getCategories } = await import("../api/endpoints/categories.js");
+              const categories = await getCategories();
+              const available = categories.map((c) => c.attributes.label ?? c.id).join(", ");
+              return {
+                content: [
+                  {
+                    type: "text" as const,
+                    text: `Could not find a family member named "${name}".\nAvailable categories: ${available || "none found"}`,
+                  },
+                ],
+                isError: true,
+              };
+            }
+            categoryIds.push(category.id);
+          }
         }
-        const categoryId = category.id;
 
         // Convert simple recurrence patterns to RRULE
         let recurrenceSet: string | undefined;
@@ -238,19 +310,28 @@ The chore will appear on the Skylight display.`,
           summary,
           start: choreDate,
           startTime: time ? parseTime(time) : undefined,
-          categoryId,
+          categoryIds: categoryIds.length > 0 ? categoryIds : undefined,
+          upForGrabs,
+          routine,
+          trackHabit,
           recurring: recurring ?? false,
           recurrenceSet,
           rewardPoints,
         });
 
         const parts = [
-          `Created chore: "${chore.attributes.summary}"`,
+          `Created ${routine ? "routine" : "chore"}: "${chore.attributes.summary}"`,
           `Date: ${formatDateForDisplay(chore.attributes.start)}${chore.attributes.start_time ? ` at ${chore.attributes.start_time}` : ""}`,
         ];
 
-        if (assignee) {
-          parts.push(`Assigned to: ${assignee}`);
+        if (upForGrabs) {
+          parts.push(`Assigned to: Up For Grabs (unassigned pool)`);
+        } else if (assigneeNames.length > 0) {
+          parts.push(`Assigned to: ${assigneeNames.join(", ")}`);
+        }
+
+        if (routine && trackHabit) {
+          parts.push(`Habit tracking: On`);
         }
 
         if (chore.attributes.recurring) {
@@ -308,10 +389,13 @@ Returns: The updated chore details.`,
       date: z.string().optional().describe("New due date (YYYY-MM-DD or 'today', 'tomorrow')"),
       time: z.string().nullable().optional().describe("New due time (e.g., '10:00 AM', or null to clear)"),
       assignee: z.string().nullable().optional().describe("New family member assignment (or null to unassign)"),
+      routine: z.boolean().optional().describe("Convert between Chore (false) and Routine (true)"),
+      upForGrabs: z.boolean().optional().describe("Move the chore into ('true') or out of ('false') the Up For Grabs pool"),
+      trackHabit: z.boolean().optional().describe("Toggle Habit tracking (routines only)"),
       rewardPoints: z.number().nullable().optional().describe("New reward points (or null to clear)"),
       applyToSeries: z.boolean().optional().default(false).describe("Apply changes to all future instances of a recurring chore"),
     },
-    async ({ choreId, summary, status, date, time, assignee, rewardPoints, applyToSeries }) => {
+    async ({ choreId, summary, status, date, time, assignee, routine, upForGrabs, trackHabit, rewardPoints, applyToSeries }) => {
       try {
         const config = getConfig();
 
@@ -363,6 +447,7 @@ Returns: The updated chore details.`,
           if (summary !== undefined) templateUpdates.summary = summary;
           if (rewardPoints !== undefined) templateUpdates.reward_points = rewardPoints;
           if (categoryId !== undefined) templateUpdates.category_id = categoryId;
+          if (routine !== undefined) templateUpdates.routine = routine;
 
           const chore = await updateChoreTemplate(templateId, templateUpdates);
 
@@ -384,6 +469,9 @@ Returns: The updated chore details.`,
         if (time !== undefined) updates.startTime = time ? parseTime(time) : null;
         if (rewardPoints !== undefined) updates.rewardPoints = rewardPoints;
         if (categoryId !== undefined) updates.categoryId = categoryId;
+        if (routine !== undefined) updates.routine = routine;
+        if (upForGrabs !== undefined) updates.upForGrabs = upForGrabs;
+        if (trackHabit !== undefined) updates.trackHabit = trackHabit;
 
         const chore = await updateChore(choreId, updates);
         const statusText = status === "completed" ? " (marked complete)" : status === "pending" ? " (marked pending)" : "";

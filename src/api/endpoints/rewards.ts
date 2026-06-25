@@ -50,6 +50,24 @@ export async function addRewardPoints(categoryIds: string[], points: number): Pr
   });
 }
 
+/**
+ * Reset a family member's reward points balance to zero.
+ *
+ * The Skylight API has no dedicated reset endpoint, so this reads the member's
+ * current balance and posts the exact negative offset via the points endpoint.
+ * Returns the updated balances. If the balance is already zero, no request is
+ * made and the current balances are returned unchanged.
+ */
+export async function resetRewardPoints(categoryId: string): Promise<RewardPointBalance[]> {
+  const balances = await getRewardPoints();
+  const current = balances.find((b) => b.category_id === Number(categoryId));
+  const balance = current?.current_point_balance ?? 0;
+  if (balance === 0) {
+    return balances;
+  }
+  return addRewardPoints([categoryId], -balance);
+}
+
 export interface CreateRewardOptions {
   name: string;
   pointValue: number;

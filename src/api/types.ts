@@ -44,11 +44,21 @@ export interface ChoreAttributes {
   reward_points: number | null;
   emoji_icon: string | null;
   routine: boolean | null;
+  /** Chore-only flag: true when the chore is in the shared "Up For Grabs" pool. */
+  up_for_grabs?: boolean | null;
+  description?: string | null;
   position: number | null;
 }
 
 export interface ChoreRelationships {
   category?: {
+    data: JsonApiResourceId | null;
+  };
+  /**
+   * Populated when a Routine has Habit tracking enabled (null/absent otherwise).
+   * Habit is written on create via the `track_habit` flag but read back here.
+   */
+  habit_tracker?: {
     data: JsonApiResourceId | null;
   };
 }
@@ -264,9 +274,12 @@ export interface UpdateCalendarEventRequest {
   description?: string;
   location?: string;
   category_ids?: string[];
+  calendar_account_id?: string;
+  calendar_id?: string;
   rrule?: string[] | null;
   timezone?: string;
   countdown_enabled?: boolean;
+  kind?: string;
 }
 
 export type CalendarEventResponse = JsonApiResponse<CalendarEventResource>;

@@ -5,6 +5,7 @@ import {
   getRewards,
   getRewardPoints,
   addRewardPoints,
+  resetRewardPoints,
   createReward,
   updateReward,
   deleteReward,
@@ -398,6 +399,57 @@ Parameters:
               text: updated
                 ? `Updated points for ${assignee}: ${updated.current_point_balance} pts (lifetime: ${updated.lifetime_points_earned})`
                 : `Points updated for ${assignee}`,
+            },
+          ],
+        };
+      } catch (error) {
+        return {
+          content: [{ type: "text" as const, text: formatErrorForMcp(error) }],
+          isError: true,
+        };
+      }
+    }
+  );
+
+  // reset_reward_points tool
+  server.tool(
+    "reset_reward_points",
+    `Reset a family member's reward points balance to zero.
+
+Use this when:
+- Starting a new points period: "Reset Diana's points"
+- Clearing a balance after a payout: "Zero out Walter's points"
+
+This sets the current balance to 0 by applying the exact negative offset.
+Lifetime points earned is not affected. (Equivalent to add_reward_points with a
+negative value equal to the current balance, but you don't need to look up the
+balance first.)
+
+Parameters:
+- assignee (required): Family member name`,
+    {
+      assignee: z.string().describe("Family member name"),
+    },
+    async ({ assignee }) => {
+      try {
+        const category = await findCategoryByName(assignee);
+        if (!category) {
+          return {
+            content: [{ type: "text" as const, text: `Could not find family member "${assignee}"` }],
+            isError: true,
+          };
+        }
+
+        const balances = await resetRewardPoints(category.id);
+        const updated = balances.find((b) => b.category_id === Number(category.id));
+
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: updated
+                ? `Reset points for ${assignee}: ${updated.current_point_balance} pts (lifetime: ${updated.lifetime_points_earned})`
+                : `Reset points for ${assignee} to 0`,
             },
           ],
         };
