@@ -1,7 +1,7 @@
 {
-  "name": "@rjhalvorson/skylight-mcp",
-  "version": "2.0.1",
-  "description": "MCP server for Skylight Calendar API - enables agentic interactions for calendar, chores, lists, and family management",
+  "name": "@bobbymarko/skylight-mcp",
+  "version": "2.1.0",
+  "description": "Maintained community fork — MCP server for the Skylight Calendar API (calendar, chores, routines, lists, tasks, rewards, family). Merges the open community PRs and fixes chore completion + calendar sync.",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
@@ -32,16 +32,19 @@
     "family",
     "chores"
   ],
-  "author": "rjhalvorson <rjhalvorson@gmail.com> (https://github.com/rjhalvorson)",
+  "author": "Bobby Marko (https://github.com/bobbymarko)",
+  "contributors": [
+    "rjhalvorson <rjhalvorson@gmail.com> (https://github.com/rjhalvorson)"
+  ],
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/rjhalvorson/skylight-mcp.git"
+    "url": "https://github.com/bobbymarko/skylight-mcp.git"
   },
   "bugs": {
-    "url": "https://github.com/rjhalvorson/skylight-mcp/issues"
+    "url": "https://github.com/bobbymarko/skylight-mcp/issues"
   },
-  "homepage": "https://github.com/rjhalvorson/skylight-mcp#readme",
+  "homepage": "https://github.com/bobbymarko/skylight-mcp#readme",
   "publishConfig": {
     "access": "public"
   },

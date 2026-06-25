@@ -2,21 +2,20 @@
   "manifest_version": "0.2",
   "name": "skylight-mcp",
   "display_name": "Skylight Calendar",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "description": "Query and manage your Skylight family calendar, chores, lists, and rewards",
-  "long_description": "Connect Claude to your Skylight Calendar account for natural-language access to family calendars, chores, grocery and to-do lists, tasks, family members, and rewards. Built on top of the reverse-engineered Skylight API. This is a maintained continuation of TheEagleByte/skylight-mcp.",
+  "long_description": "Connect Claude to your Skylight Calendar account for natural-language access to family calendars, chores, routines, grocery and to-do lists, tasks, family members, and rewards. Built on top of the reverse-engineered Skylight API. This is a maintained community fork of rjhalvorson/skylight-mcp (itself a continuation of TheEagleByte/skylight-mcp): it merges the open community PRs and fixes chore completion and calendar source-sync.",
   "author": {
-    "name": "rjhalvorson",
-    "email": "rjhalvorson@gmail.com",
-    "url": "https://github.com/rjhalvorson"
+    "name": "Bobby Marko",
+    "url": "https://github.com/bobbymarko"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/rjhalvorson/skylight-mcp"
+    "url": "https://github.com/bobbymarko/skylight-mcp"
   },
-  "homepage": "https://github.com/rjhalvorson/skylight-mcp#readme",
-  "documentation": "https://github.com/rjhalvorson/skylight-mcp#readme",
-  "support": "https://github.com/rjhalvorson/skylight-mcp/issues",
+  "homepage": "https://github.com/bobbymarko/skylight-mcp#readme",
+  "documentation": "https://github.com/bobbymarko/skylight-mcp#readme",
+  "support": "https://github.com/bobbymarko/skylight-mcp/issues",
   "license": "MIT",
   "privacy_policies": ["https://www.skylightframe.com/privacy/"],
   "keywords": ["mcp", "skylight", "calendar", "family", "chores", "lists"],

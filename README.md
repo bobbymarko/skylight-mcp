@@ -2,7 +2,16 @@
 
 An MCP (Model Context Protocol) server for the Skylight Calendar API. Enables AI assistants like Claude to interact with your Skylight family calendar, chores, lists, and more.
 
-> **Note:** This is a maintained continuation of [TheEagleByte/skylight-mcp](https://github.com/TheEagleByte/skylight-mcp). The original project appears unmaintained; this repo carries the project forward with ongoing updates and bug fixes. The full original commit history and authorship is preserved in git.
+> **Note:** This is a maintained **community fork** of [rjhalvorson/skylight-mcp](https://github.com/rjhalvorson/skylight-mcp) (itself a continuation of [TheEagleByte/skylight-mcp](https://github.com/TheEagleByte/skylight-mcp)). Both upstreams went quiet with open PRs and bug reports unmerged, so this fork carries the project forward. The full original commit history and authorship is preserved in git.
+>
+> **What this fork adds over `@bobbymarko/skylight-mcp@2.0.1`** (see [CHANGELOG](CHANGELOG.md)):
+> - **Fixed:** chore completion now actually persists (flat PUT body + `complete` status mapping)
+> - **Fixed:** calendar datetimes are interpreted in the frame timezone instead of UTC
+> - **Added:** source-calendar sync params so events sync back to Google/iCloud
+> - **Added:** full Tasks support — Routines, "Up For Grabs", Habit tracking, and multiple assignees on chores
+> - **Added:** `get_family_members` category IDs, `get_calendar_events` account/category surfacing, and a `reset_reward_points` tool
+>
+> Merges the open community PRs (#4, #7, #8, #10) and resolves the open feature/bug issues (#1, #2, #3, #5, #6, #9) from the upstream repo, each with tests.
 
 ## Features
 
@@ -19,7 +28,7 @@ An MCP (Model Context Protocol) server for the Skylight Calendar API. Enables AI
 
 #### Option 1: Claude Desktop (.mcpb, easiest)
 
-1. Download the latest `skylight-mcp-<version>.mcpb` from the [Releases page](https://github.com/rjhalvorson/skylight-mcp/releases).
+1. Download the latest `skylight-mcp-<version>.mcpb` from the [Releases page](https://github.com/bobbymarko/skylight-mcp/releases).
 2. In Claude Desktop, open **Settings → Extensions**, click **Advanced settings**, find the **Extension Developer** section, and click **Install Extension…**. Select the downloaded `.mcpb`. (On macOS/Windows, double-clicking the `.mcpb` file may also trigger the installer.)
 3. Fill in your Skylight email, password, frame ID, and timezone when prompted.
 4. That's it — the Skylight tools are available in Claude Desktop.
@@ -34,7 +43,7 @@ No Node.js install or config editing required. Credentials are stored securely b
   "mcpServers": {
     "skylight": {
       "command": "npx",
-      "args": ["@rjhalvorson/skylight-mcp"],
+      "args": ["@bobbymarko/skylight-mcp"],
       "env": {
         "SKYLIGHT_EMAIL": "your_email@example.com",
         "SKYLIGHT_PASSWORD": "your_password",
@@ -47,7 +56,7 @@ No Node.js install or config editing required. Credentials are stored securely b
 
 **Claude Code:**
 ```bash
-claude mcp add skylight npx @rjhalvorson/skylight-mcp \
+claude mcp add skylight npx @bobbymarko/skylight-mcp \
   -e SKYLIGHT_EMAIL=your_email@example.com \
   -e SKYLIGHT_PASSWORD=your_password \
   -e SKYLIGHT_FRAME_ID=your_frame_id
@@ -56,7 +65,7 @@ claude mcp add skylight npx @rjhalvorson/skylight-mcp \
 #### Option 3: From source
 
 ```bash
-git clone https://github.com/rjhalvorson/skylight-mcp.git
+git clone https://github.com/bobbymarko/skylight-mcp.git
 cd skylight-mcp && npm install && npm run build
 ```
 
@@ -168,8 +177,10 @@ SKYLIGHT_TIMEZONE=America/New_York
 
 | Tool | Description |
 |------|-------------|
-| `get_chores` | Get chores with optional filters (date, assignee, status) |
-| `create_chore` | Create a new chore with optional recurrence |
+| `get_chores` | Get chores with optional filters (date, assignee, status); shows Type (Chore/Routine), Up For Grabs, and Habit |
+| `create_chore` | Create a chore or routine — recurrence, multiple assignees, "Up For Grabs", and Habit tracking |
+| `update_chore` | Update a chore/routine (status, assignee(s), routine/up-for-grabs/habit), single instance or whole series |
+| `delete_chore` | Delete a chore (scopeable for recurring series) |
 
 ### List Tools
 
@@ -198,6 +209,8 @@ SKYLIGHT_TIMEZONE=America/New_York
 |------|-------------|
 | `get_rewards` | Get available rewards |
 | `get_reward_points` | Get reward points balance |
+| `add_reward_points` | Add or subtract a family member's reward points |
+| `reset_reward_points` | Reset a family member's points balance to zero |
 
 ## Example Queries
 
@@ -236,7 +249,7 @@ This MCP server is built on top of the reverse-engineered Skylight API. The API 
 - [API Reference (ReDoc)](https://theeaglebyte.github.io/skylight-api/redoc.html)
 - [OpenAPI Specification](https://theeaglebyte.github.io/skylight-api/openapi/openapi.yaml)
 
-If you discover new API endpoints or find issues with the API documentation itself, please contribute to the upstream [skylight-api](https://github.com/TheEagleByte/skylight-api) repository. For MCP server issues, use this repo's [issue tracker](https://github.com/rjhalvorson/skylight-mcp/issues).
+If you discover new API endpoints or find issues with the API documentation itself, please contribute to the upstream [skylight-api](https://github.com/TheEagleByte/skylight-api) repository. For MCP server issues, use this repo's [issue tracker](https://github.com/bobbymarko/skylight-mcp/issues).
 
 ## Contributing
 
@@ -250,7 +263,7 @@ Contributions are welcome! Here's how you can help:
 ### Development Setup
 
 ```bash
-git clone https://github.com/rjhalvorson/skylight-mcp.git
+git clone https://github.com/bobbymarko/skylight-mcp.git
 cd skylight-mcp
 npm install
 npm run dev  # Start with hot reload
@@ -290,14 +303,14 @@ When you install the `.mcpb` in Claude Desktop, you'll see a warning that the ex
 **Verifying the bundle you installed:**
 
 - All releases are published to npm with [OIDC-signed provenance](https://docs.npmjs.com/generating-provenance-statements), cryptographically linking each package to the GitHub Actions workflow run that built it.
-- Source code is fully open at [github.com/rjhalvorson/skylight-mcp](https://github.com/rjhalvorson/skylight-mcp); the server is under 3k lines of TypeScript and auditable.
+- Source code is fully open at [github.com/bobbymarko/skylight-mcp](https://github.com/bobbymarko/skylight-mcp); the server is under 3k lines of TypeScript and auditable.
 - Skylight's own privacy policy (how they handle the data you retrieve via this server) is at [skylightframe.com/privacy](https://www.skylightframe.com/privacy/).
 
 ## Issues & Support
 
-- **Bug reports**: [Open an issue](https://github.com/rjhalvorson/skylight-mcp/issues/new) with steps to reproduce
-- **Feature requests**: [Open an issue](https://github.com/rjhalvorson/skylight-mcp/issues/new) describing the use case
-- **Questions**: [Start a discussion](https://github.com/rjhalvorson/skylight-mcp/discussions) or open an issue
+- **Bug reports**: [Open an issue](https://github.com/bobbymarko/skylight-mcp/issues/new) with steps to reproduce
+- **Feature requests**: [Open an issue](https://github.com/bobbymarko/skylight-mcp/issues/new) describing the use case
+- **Questions**: [Start a discussion](https://github.com/bobbymarko/skylight-mcp/discussions) or open an issue
 
 Please include relevant details like your Node.js version, error messages, and configuration (with sensitive values redacted).
 
